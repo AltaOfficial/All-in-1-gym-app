@@ -62,6 +62,8 @@ spring:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
         format_sql: true
+        # Load lazy collections (exercise logs, sets) in batches instead of one query per row.
+        default_batch_fetch_size: 100
   sql:
     init:
       mode: never

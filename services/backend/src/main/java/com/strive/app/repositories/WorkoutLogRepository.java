@@ -10,7 +10,7 @@ import java.util.UUID;
 @Repository
 public interface WorkoutLogRepository extends JpaRepository<WorkoutLogEntity, UUID> {
 
-    List<WorkoutLogEntity> findAllByWorkout_idAndUser_id(UUID workoutId, UUID userId);
+    List<WorkoutLogEntity> findAllByWorkout_idAndUser_idOrderByDateDesc(UUID workoutId, UUID userId);
 
     List<WorkoutLogEntity> findAllByUser_idOrderByDateDesc(UUID userId);
 }

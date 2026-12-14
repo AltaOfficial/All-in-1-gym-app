@@ -50,7 +50,7 @@ public class WorkoutLogServiceImpl implements WorkoutLogService {
 
     @Override
     public List<WorkoutLogEntity> findAllByWorkoutIdAndUserId(UUID workoutId, UUID userId) {
-        return workoutLogRepository.findAllByWorkout_idAndUser_id(workoutId, userId);
+        return workoutLogRepository.findAllByWorkout_idAndUser_idOrderByDateDesc(workoutId, userId);
     }
 
     @Override

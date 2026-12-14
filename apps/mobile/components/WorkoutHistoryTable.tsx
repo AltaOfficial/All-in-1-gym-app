@@ -1,42 +1,218 @@
-import { View, ScrollView } from "react-native";
-import { Row } from "react-native-table-component";
-import { WorkoutType, WorkoutLogType } from "../types/ExerciseTypes";
-import { useEffect, useState, RefObject, useRef } from "react";
-import { getWorkoutHistory } from "../services/getWorkoutHistory";
+import { View, Text, ScrollView, FlatList, StyleSheet } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { format } from "date-fns";
+import {
+  ExerciseLogType,
+  ExerciseType,
+  WorkoutLogType,
+  WorkoutType,
+} from "../types/ExerciseTypes";
+import { getWorkoutHistory } from "../services/getWorkoutHistory";
 import { EffortEnum } from "../types/effortEnum";
 
-const WorkoutHistoryTable = ({
-  workout,
-  scrollViewRef,
+// Every width and height is a whole number, and every cell draws only its
+// right and bottom border inside its own box. That keeps the header, the
+// sub-header and the data columns exactly the same width, so they cannot
+// drift apart however many workouts are logged.
+const LEFT_WIDTH = 100;
+const SUB_WIDTHS = [38, 38, 38, 74, 122]; // R, W, E, Rest, Notes
+const COL_WIDTH = SUB_WIDTHS.reduce((a, b) => a + b, 0); // 310
+const HEADER_ROW_HEIGHT = 30;
+const EXERCISE_ROW_HEIGHT = 60;
+const SET_ROW_HEIGHT = 40;
+const SUB_HEADERS = ["R", "W", "E", "Rest", "Notes"];
+
+const effortColor = (effortType?: EffortEnum | null) => {
+  switch (effortType) {
+    case EffortEnum.FAILED:
+      return "#F43A45";
+    case EffortEnum.MAX_EFFORT:
+      return "#ea580c";
+    case EffortEnum.HARD:
+      return "#f97316";
+    case EffortEnum.MEDIUM:
+      return "#eab308";
+    case EffortEnum.EASY:
+      return "#22c55e";
+    default:
+      return "#141414";
+  }
+};
+
+const getItemLayout = (_: unknown, index: number) => ({
+  length: COL_WIDTH,
+  offset: COL_WIDTH * index,
+  index,
+});
+
+const Cell = ({
+  text,
+  width,
+  height,
+  bg,
+  align = "center",
+  small,
 }: {
-  workout: WorkoutType;
-  scrollViewRef: RefObject<ScrollView>;
-}) => {
+  text: string;
+  width: number;
+  height: number;
+  bg?: string;
+  align?: "center" | "left";
+  small?: boolean;
+}) => (
+  <View
+    style={[
+      styles.cell,
+      { width, height, backgroundColor: bg },
+      align === "left" && styles.cellLeft,
+    ]}
+  >
+    <Text
+      style={[styles.text, small && styles.small, align === "left" && styles.textLeft]}
+      numberOfLines={2}
+    >
+      {text}
+    </Text>
+  </View>
+);
+
+const HeaderColumn = memo(({ log }: { log: WorkoutLogType }) => (
+  <View style={{ width: COL_WIDTH }}>
+    <Cell
+      text={format(new Date(log.date), "MM/dd/yyyy")}
+      width={COL_WIDTH}
+      height={HEADER_ROW_HEIGHT}
+    />
+    <View style={styles.row}>
+      {SUB_HEADERS.map((label, i) => (
+        <Cell key={label} text={label} width={SUB_WIDTHS[i]} height={HEADER_ROW_HEIGHT} />
+      ))}
+    </View>
+  </View>
+));
+
+const DataColumn = memo(
+  ({
+    log,
+    exercises,
+  }: {
+    log: WorkoutLogType;
+    exercises: ExerciseType[];
+  }) => {
+    // One pass over the log instead of a .find() for every single set.
+    const byExercise = useMemo(() => {
+      const map = new Map<string, ExerciseLogType>();
+      for (const exerciseLog of log.exerciseLogs ?? []) {
+        map.set(exerciseLog.exerciseParentId, exerciseLog);
+      }
+      return map;
+    }, [log]);
+
+    return (
+      <View style={{ width: COL_WIDTH }}>
+        {exercises.map((exercise, exerciseIndex) => {
+          const exerciseLog = exercise.id ? byExercise.get(exercise.id) : undefined;
+          return (
+            <View key={exercise.id ?? exerciseIndex}>
+              <View style={[styles.cell, { width: COL_WIDTH, height: EXERCISE_ROW_HEIGHT }]} />
+              {Array.from({ length: exercise.goalSets ?? 0 }, (_, setIndex) => {
+                const set = exerciseLog?.setsList?.[setIndex];
+                const weightBased = !!exercise.isWeightBased;
+                const bg = weightBased ? effortColor(set?.effortType) : "black";
+                return (
+                  <View key={setIndex} style={styles.row}>
+                    <Cell
+                      small
+                      bg={bg}
+                      width={SUB_WIDTHS[0]}
+                      height={SET_ROW_HEIGHT}
+                      text={weightBased ? set?.repsDone?.toString() ?? "" : ""}
+                    />
+                    <Cell
+                      small
+                      bg={bg}
+                      width={SUB_WIDTHS[1]}
+                      height={SET_ROW_HEIGHT}
+                      text={
+                        !weightBased || set?.weight == 0
+                          ? ""
+                          : set?.weight?.toString() ?? ""
+                      }
+                    />
+                    <Cell
+                      small
+                      bg={bg}
+                      width={SUB_WIDTHS[2]}
+                      height={SET_ROW_HEIGHT}
+                      text={weightBased ? set?.effortType?.toString()[0] ?? "" : ""}
+                    />
+                    <Cell
+                      small
+                      bg="black"
+                      width={SUB_WIDTHS[3]}
+                      height={SET_ROW_HEIGHT}
+                      text={set?.restTimeInSeconds ? set.restTimeInSeconds + "s" : ""}
+                    />
+                    <Cell
+                      small
+                      bg="black"
+                      width={SUB_WIDTHS[4]}
+                      height={SET_ROW_HEIGHT}
+                      text=""
+                    />
+                  </View>
+                );
+              })}
+            </View>
+          );
+        })}
+      </View>
+    );
+  }
+);
+
+const WorkoutHistoryTable = ({ workout }: { workout?: WorkoutType }) => {
   const [workoutLogData, setWorkoutLogData] = useState<WorkoutLogType[]>([]);
-  const dataScrollViewRef = useRef<ScrollView>(null);
+  const headerListRef = useRef<FlatList<WorkoutLogType>>(null);
+  const dataListRef = useRef<FlatList<WorkoutLogType>>(null);
   const scrollSource = useRef<"header" | "data" | null>(null);
+  const shouldScrollToEnd = useRef(false);
+  const workoutId = workout?.id;
+  const exercises = useMemo(() => workout?.exercises ?? [], [workout?.exercises]);
 
   useEffect(() => {
-    getWorkoutHistory(workout.id).then((data) => {
+    if (!workoutId) {
+      setWorkoutLogData([]);
+      return;
+    }
+    // Ignore a slow response for a workout the user has already switched away from.
+    let cancelled = false;
+    setWorkoutLogData([]);
+    getWorkoutHistory(workoutId).then((data) => {
+      if (cancelled) return;
+      shouldScrollToEnd.current = true;
       setWorkoutLogData(data);
     });
-  }, [workout]);
+    return () => {
+      cancelled = true;
+    };
+  }, [workoutId]);
 
-  useEffect(() => {
-    if (workoutLogData.length > 0) {
-      setTimeout(() => {
-        scrollViewRef.current?.scrollToEnd({ animated: false });
-        dataScrollViewRef.current?.scrollToEnd({ animated: false });
-      }, 100);
-    }
-  }, [workoutLogData]);
+  // Show the most recent workouts first, once the columns have been measured.
+  const handleContentSizeChange = useCallback(() => {
+    if (!shouldScrollToEnd.current) return;
+    shouldScrollToEnd.current = false;
+    headerListRef.current?.scrollToEnd({ animated: false });
+    dataListRef.current?.scrollToEnd({ animated: false });
+  }, []);
 
   const handleHeaderScroll = (event: any) => {
     if (scrollSource.current === "data") return;
-    const offsetX = event.nativeEvent.contentOffset.x;
     scrollSource.current = "header";
-    dataScrollViewRef.current?.scrollTo({ x: offsetX, animated: false });
+    dataListRef.current?.scrollToOffset({
+      offset: event.nativeEvent.contentOffset.x,
+      animated: false,
+    });
     requestAnimationFrame(() => {
       scrollSource.current = null;
     });
@@ -44,283 +220,133 @@ const WorkoutHistoryTable = ({
 
   const handleDataScroll = (event: any) => {
     if (scrollSource.current === "header") return;
-    const offsetX = event.nativeEvent.contentOffset.x;
     scrollSource.current = "data";
-    scrollViewRef.current?.scrollTo({ x: offsetX, animated: false });
+    headerListRef.current?.scrollToOffset({
+      offset: event.nativeEvent.contentOffset.x,
+      animated: false,
+    });
     requestAnimationFrame(() => {
       scrollSource.current = null;
     });
   };
 
+  const renderHeader = useCallback(
+    ({ item }: { item: WorkoutLogType }) => <HeaderColumn log={item} />,
+    []
+  );
+  const renderData = useCallback(
+    ({ item }: { item: WorkoutLogType }) => <DataColumn log={item} exercises={exercises} />,
+    [exercises]
+  );
+  const keyExtractor = useCallback(
+    (item: WorkoutLogType, index: number) => item.id ?? String(index),
+    []
+  );
+
+  const listProps = {
+    data: workoutLogData,
+    horizontal: true,
+    keyExtractor,
+    getItemLayout,
+    scrollEventThrottle: 16,
+    showsHorizontalScrollIndicator: false,
+    initialNumToRender: 3,
+    maxToRenderPerBatch: 3,
+    windowSize: 5,
+    onContentSizeChange: handleContentSizeChange,
+  } as const;
+
   return (
-    <View className="flex-1">
-      {/* Fixed Top Headers */}
-      <View style={{ flexDirection: "row" }}>
-        <View style={{ width: 100 }}>
-          <Row
-            textStyle={{ color: "white", textAlign: "right" }}
-            data={["Date"]}
-            widthArr={[100]}
-            style={{ borderWidth: 1, borderColor: "white" }}
-          />
-          <Row
-            textStyle={{ color: "white", textAlign: "center" }}
-            data={["Workouts"]}
-            widthArr={[100]}
-            style={{ borderWidth: 1, borderColor: "white", borderTopWidth: 0 }}
-          />
+    <View className="flex-1" style={styles.table}>
+      {/* Fixed top headers */}
+      <View style={styles.row}>
+        <View style={{ width: LEFT_WIDTH }}>
+          <Cell text="Date" width={LEFT_WIDTH} height={HEADER_ROW_HEIGHT} />
+          <Cell text="Workouts" width={LEFT_WIDTH} height={HEADER_ROW_HEIGHT} />
         </View>
-        <ScrollView
-          ref={scrollViewRef}
-          horizontal
-          scrollEventThrottle={16}
+        <FlatList
+          {...listProps}
+          ref={headerListRef}
+          renderItem={renderHeader}
           onScroll={handleHeaderScroll}
           style={{ flex: 1 }}
-          showsHorizontalScrollIndicator={false}
-        >
-          <View>
-            <View style={{ flexDirection: "row" }}>
-              {workoutLogData.map((workoutLog, index) => (
-                <Row
-                  key={index}
-                  textStyle={{ color: "white", textAlign: "center" }}
-                  data={[format(new Date(workoutLog.date), "MM/dd/yyyy")]}
-                  widthArr={[310]}
-                  style={{
-                    borderWidth: 1,
-                    borderColor: "white",
-                    borderLeftWidth: index === 0 ? 1 : 0,
-                  }}
-                />
-              ))}
-            </View>
-            <View style={{ flexDirection: "row" }}>
-              {workoutLogData.map((_, logIndex) => (
-                <Row
-                  key={logIndex}
-                  textStyle={{ color: "white", textAlign: "center" }}
-                  data={["R", "W", "E", "Rest", "Notes"]}
-                  widthArr={[37.5, 37.5, 37.5, 75, 122]}
-                  style={{
-                    borderWidth: 1,
-                    borderColor: "white",
-                    borderTopWidth: 0,
-                    borderLeftWidth: logIndex === 0 ? 1 : 0,
-                  }}
-                />
-              ))}
-            </View>
-          </View>
-        </ScrollView>
+        />
       </View>
 
-      {/* Scrollable Content */}
+      {/* Vertically scrolling body */}
       <ScrollView className="flex-1">
-        <View style={{ flexDirection: "row" }}>
-          {/* Fixed Left Column */}
-          <View style={{ width: 100 }}>
-            {workout?.exercises?.map((exercise, index) => (
-              <View key={index}>
-                <Row
-                  textStyle={{
-                    color: "white",
-                    textAlign: "left",
-                    paddingLeft: 5,
-                  }}
-                  data={[exercise.exerciseName]}
-                  widthArr={[100]}
-                  style={{
-                    height: 60,
-                    borderWidth: 1,
-                    borderColor: "white",
-                    borderTopWidth: 0,
-                  }}
+        <View style={styles.row}>
+          {/* Fixed left column */}
+          <View style={{ width: LEFT_WIDTH }}>
+            {exercises.map((exercise, index) => (
+              <View key={exercise.id ?? index}>
+                <Cell
+                  align="left"
+                  text={exercise.exerciseName}
+                  width={LEFT_WIDTH}
+                  height={EXERCISE_ROW_HEIGHT}
                 />
-                {Array.from(
-                  { length: exercise.goalSets ?? 0 },
-                  (_, setIndex) => (
-                    <Row
-                      key={setIndex}
-                      textStyle={{
-                        color: "white",
-                        textAlign: "left",
-                        paddingLeft: 5,
-                        fontSize: 12,
-                      }}
-                      data={[
-                        `Set ${setIndex + 1}: ${
-                          exercise.time
-                            ? exercise.time + "s"
-                            : exercise.goalReps + " reps"
-                        }`,
-                      ]}
-                      widthArr={[100]}
-                      style={{
-                        height: 40,
-                        borderWidth: 1,
-                        borderColor: "white",
-                        borderTopWidth: 0,
-                      }}
-                    />
-                  )
-                )}
+                {Array.from({ length: exercise.goalSets ?? 0 }, (_, setIndex) => (
+                  <Cell
+                    key={setIndex}
+                    align="left"
+                    small
+                    width={LEFT_WIDTH}
+                    height={SET_ROW_HEIGHT}
+                    text={`Set ${setIndex + 1}: ${
+                      exercise.time ? exercise.time + "s" : exercise.goalReps + " reps"
+                    }`}
+                  />
+                ))}
               </View>
             ))}
           </View>
 
-          {/* Scrollable Data */}
-          <ScrollView
-            ref={dataScrollViewRef}
-            horizontal
-            scrollEventThrottle={16}
+          {/* Horizontally scrolling, virtualized data columns */}
+          <FlatList
+            {...listProps}
+            ref={dataListRef}
+            renderItem={renderData}
+            extraData={exercises}
             onScroll={handleDataScroll}
-          >
-            <View>
-              {workout?.exercises?.map((exercise, index) => (
-                <View key={index}>
-                  <View style={{ flexDirection: "row" }}>
-                    {workoutLogData.map((_, logIndex) => (
-                      <View
-                        key={logIndex}
-                        style={{
-                          width: 310,
-                          height: 60,
-                          borderWidth: 1,
-                          borderColor: "white",
-                          borderLeftWidth: logIndex === 0 ? 1 : 0,
-                          borderTopWidth: 0,
-                        }}
-                      />
-                    ))}
-                  </View>
-                  {Array.from(
-                    { length: exercise.goalSets ?? 0 },
-                    (_, setIndex) => (
-                      <View key={setIndex} style={{ flexDirection: "row" }}>
-                        {workoutLogData.map((workoutLog, logIndex) => {
-                          const exerciseLog = workoutLog.exerciseLogs.find(
-                            (log) => log.exerciseParentId === exercise.id
-                          );
-                          const set = exerciseLog?.setsList[setIndex];
-                          const effortType = set?.effortType;
-                          const bgColor = !exercise.isWeightBased
-                            ? "black"
-                            : effortType === EffortEnum.FAILED
-                            ? "#F43A45"
-                            : effortType === EffortEnum.MAX_EFFORT
-                            ? "#ea580c"
-                            : effortType === EffortEnum.HARD
-                            ? "#f97316"
-                            : effortType === EffortEnum.MEDIUM
-                            ? "#eab308"
-                            : effortType === EffortEnum.EASY
-                            ? "#22c55e"
-                            : "#141414";
-
-                          return (
-                            <View
-                              key={logIndex}
-                              style={{ flexDirection: "row" }}
-                            >
-                              <Row
-                                textStyle={{
-                                  color: "white",
-                                  textAlign: "center",
-                                  fontSize: 12,
-                                }}
-                                data={[
-                                  exercise.isWeightBased
-                                    ? set?.repsDone?.toString() ?? ""
-                                    : "",
-                                ]}
-                                widthArr={[37.5]}
-                                style={{
-                                  height: 40,
-                                  borderWidth: 1,
-                                  borderColor: "white",
-                                  borderTopWidth: 0,
-                                  borderLeftWidth: logIndex === 0 ? 1 : 0,
-                                  backgroundColor: bgColor,
-                                }}
-                              />
-                              <Row
-                                textStyle={{
-                                  color: "white",
-                                  textAlign: "center",
-                                  fontSize: 12,
-                                }}
-                                data={[
-                                  !exercise.isWeightBased || set?.weight == 0
-                                    ? ""
-                                    : set?.weight?.toString() ?? "",
-                                ]}
-                                widthArr={[37.5]}
-                                style={{
-                                  height: 40,
-                                  borderWidth: 1,
-                                  borderColor: "white",
-                                  borderTopWidth: 0,
-                                  borderLeftWidth: 0,
-                                  backgroundColor: bgColor,
-                                }}
-                              />
-                              <Row
-                                textStyle={{
-                                  color: "white",
-                                  textAlign: "center",
-                                  fontSize: 12,
-                                }}
-                                data={[
-                                  exercise.isWeightBased
-                                    ? set?.effortType?.toString()[0] ?? ""
-                                    : "",
-                                ]}
-                                widthArr={[37.5]}
-                                style={{
-                                  height: 40,
-                                  borderWidth: 1,
-                                  borderColor: "white",
-                                  borderTopWidth: 0,
-                                  borderLeftWidth: 0,
-                                  backgroundColor: bgColor,
-                                }}
-                              />
-                              <Row
-                                textStyle={{
-                                  color: "white",
-                                  textAlign: "center",
-                                  fontSize: 12,
-                                }}
-                                data={[
-                                  set?.restTimeInSeconds
-                                    ? set.restTimeInSeconds + "s"
-                                    : "",
-                                  "",
-                                ]}
-                                widthArr={[75, 122]}
-                                style={{
-                                  height: 40,
-                                  borderWidth: 1,
-                                  borderColor: "white",
-                                  borderTopWidth: 0,
-                                  borderLeftWidth: 0,
-                                  backgroundColor: "black",
-                                }}
-                              />
-                            </View>
-                          );
-                        })}
-                      </View>
-                    )
-                  )}
-                </View>
-              ))}
-            </View>
-          </ScrollView>
+            style={{ flex: 1 }}
+          />
         </View>
       </ScrollView>
     </View>
   );
 };
+
+const styles = StyleSheet.create({
+  table: {
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderColor: "white",
+  },
+  row: {
+    flexDirection: "row",
+  },
+  cell: {
+    justifyContent: "center",
+    alignItems: "center",
+    borderRightWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: "white",
+  },
+  cellLeft: {
+    alignItems: "flex-start",
+    paddingLeft: 5,
+  },
+  text: {
+    color: "white",
+    textAlign: "center",
+  },
+  textLeft: {
+    textAlign: "left",
+  },
+  small: {
+    fontSize: 12,
+  },
+});
 
 export default WorkoutHistoryTable;

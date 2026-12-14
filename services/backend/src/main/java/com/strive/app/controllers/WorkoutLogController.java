@@ -53,7 +53,8 @@ public class WorkoutLogController {
             UserDetails userDetails = authenticationService.validateToken(jwtToken.substring(7));
             UserEntity userEntity = userService.findByEmail(userDetails.getUsername());
             List<WorkoutLogEntity> workoutLogs = workoutLogService.findAllByWorkoutIdAndUserId(workoutId, userEntity.getId());
-            return ResponseEntity.ok(workoutLogs.stream().map(workoutLogMapper::mapTo).toList());
+            // The app renders history oldest-to-newest, left to right.
+            return ResponseEntity.ok(workoutLogs.reversed().stream().map(workoutLogMapper::mapTo).toList());
         }
         return ResponseEntity.badRequest().build();
     }

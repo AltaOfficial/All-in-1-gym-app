@@ -12,6 +12,7 @@ public interface WorkoutLogService {
 
     WorkoutLogEntity findById(UUID id);
 
+    // Newest first.
     List<WorkoutLogEntity> findAllByWorkoutIdAndUserId(UUID workoutId, UUID userId);
 
     List<WorkoutLogEntity> findAllByUserId(UUID userId);
