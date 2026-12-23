@@ -64,6 +64,17 @@ spring:
         format_sql: true
         # Load lazy collections (exercise logs, sets) in batches instead of one query per row.
         default_batch_fetch_size: 100
+        search:
+          backend:
+            # Folder that holds the food search index. In Docker, put it on a volume.
+            directory:
+              root: ${SEARCH_INDEX_PATH:./search-index}
+            analysis:
+              configurer: class:com.strive.app.search.FoodAnalysisConfigurer
+          # The catalog only changes on import, so the index is only built by FoodIndexBuilder.
+          indexing:
+            listeners:
+              enabled: false
   sql:
     init:
       mode: never
@@ -76,6 +87,8 @@ app:
   host: ${APP_HOST:${RAILWAY_PUBLIC_DOMAIN:localhost:8000}}
   # One-off copy of Azure Blob images into the S3 bucket at startup.
   migrate-azure-images: ${MIGRATE_AZURE_IMAGES:false}
+  # Rebuild the food search index at startup. The first build is automatic; use this after importing new foods.
+  rebuild-food-index: ${REBUILD_FOOD_INDEX:false}
 storage:
   s3:
     endpoint: ${S3_ENDPOINT}

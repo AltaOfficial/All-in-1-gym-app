@@ -16,7 +16,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 
-import java.io.IOException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -140,9 +139,15 @@ public class FoodsController {
     // search for global foods
 
     @GetMapping("/search")
-    public ResponseEntity<List<FoodDto>> foods(@RequestParam String query) throws IOException, InterruptedException {
+    public ResponseEntity<List<FoodDto>> foods(@RequestParam String query) {
         List<FoodEntity> foodEntities = foodsService.search(query);
         return ResponseEntity.ok(foodEntities.stream().map(foodsMapper::mapTo).toList());
+    }
+
+    // look up a scanned barcode
+    @GetMapping("/barcode/{code}")
+    public ResponseEntity<FoodDto> foodByBarcode(@PathVariable String code) {
+        return ResponseEntity.of(foodsService.findByBarcode(code).map(foodsMapper::mapTo));
     }
 
     @GetMapping("/recent")

@@ -28,50 +28,47 @@ export default function ScanBarcode() {
     setFetching(true);
 
     await fetch(
-      `${process.env.EXPO_PUBLIC_BACKEND_URL}/foods/search?query=${event.data}`,
+      `${process.env.EXPO_PUBLIC_BACKEND_URL}/foods/barcode/${encodeURIComponent(event.data)}`,
       {
         headers: {
           Authorization: `Bearer ${SecureStore.getItem("jwtToken")}`,
         },
       }
     ).then(async (response) => {
+      if (response.status == 404) {
+        console.log("No results found");
+        return router.back();
+      }
       if (
         response.status == 200 &&
         response.headers.get("Content-Type") == "application/json"
       ) {
-        const data = await response.json();
-        if (data.length == 0) {
-          console.log("No results found");
-          return router.back();
-        }
-        if (data.length > 0) {
-          const food = data[0];
-          return router.push({
-            pathname: "/(app)/(nutrition)/logFood",
-            params: {
-              addType: searchType ? searchType : "logFood",
-              mealType: mealType ? mealType : null,
-              date: date ? date : null,
-              foodName: food.foodName,
-              brandName: food.foodBrandName,
-              servingSize: food.servingSize,
-              servingSizeUnit: food.servingUnit,
-              calories: food.calories,
-              protein: food.protein,
-              carbohydrates: food.carbohydrates,
-              fat: food.fat,
-              fiber: food.fiber,
-              sugar: food.sugar,
-              saturatedFat: food.saturatedFat,
-              polyunsaturatedFat: food.polyunsaturatedFat,
-              monounsaturatedFat: food.monounsaturatedFat,
-              transFat: food.transFat,
-              cholesterol: food.cholesterol,
-              sodium: food.sodium,
-              potassium: food.potassium,
-            },
-          });
-        }
+        const food = await response.json();
+        return router.push({
+          pathname: "/(app)/(nutrition)/logFood",
+          params: {
+            addType: searchType ? searchType : "logFood",
+            mealType: mealType ? mealType : null,
+            date: date ? date : null,
+            foodName: food.foodName,
+            brandName: food.foodBrandName,
+            servingSize: food.servingSize,
+            servingSizeUnit: food.servingUnit,
+            calories: food.calories,
+            protein: food.protein,
+            carbohydrates: food.carbohydrates,
+            fat: food.fat,
+            fiber: food.fiber,
+            sugar: food.sugar,
+            saturatedFat: food.saturatedFat,
+            polyunsaturatedFat: food.polyunsaturatedFat,
+            monounsaturatedFat: food.monounsaturatedFat,
+            transFat: food.transFat,
+            cholesterol: food.cholesterol,
+            sodium: food.sodium,
+            potassium: food.potassium,
+          },
+        });
       } else {
         setFetching(false);
         return;

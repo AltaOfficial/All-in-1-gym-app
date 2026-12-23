@@ -2,8 +2,8 @@ package com.strive.app.services;
 
 import com.strive.app.domain.entities.FoodEntity;
 
-import java.io.IOException;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public interface FoodsService {
@@ -14,5 +14,6 @@ public interface FoodsService {
     FoodEntity save(FoodEntity foodEntity);
     void delete(FoodEntity foodEntity);
 
-    List<FoodEntity> search(String query) throws IOException, InterruptedException;
+    List<FoodEntity> search(String query);
+    Optional<FoodEntity> findByBarcode(String barcode);
 }

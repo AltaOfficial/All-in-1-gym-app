@@ -19,7 +19,6 @@ import org.springframework.ai.mcp.annotation.McpTool;
 import org.springframework.ai.mcp.annotation.McpToolParam;
 import org.springframework.stereotype.Component;
 
-import java.io.IOException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -52,22 +51,17 @@ public class FoodsTools {
     }
 
     @McpTool(name = "searchFoodDatabase",
-            description = "Search the USDA food database by name or brand. Nutrient values in the result are "
-                    + "per 1 gram of food, not per serving and not per 100 grams - multiply by the actual "
-                    + "gram weight eaten to get real amounts.",
-            annotations = @McpTool.McpAnnotations(readOnlyHint = true, openWorldHint = true))
+            description = "Search the food database by name or brand. Nutrient values in the result are "
+                    + "per 1 gram of food (or per 1 ml when servingUnit is ml), not per serving and not per "
+                    + "100 grams - multiply by the actual amount eaten to get real amounts.",
+            annotations = @McpTool.McpAnnotations(readOnlyHint = true))
     public List<FoodDto> searchFoodDatabase(
             @McpToolParam(description = "Search text, e.g. 'chicken breast' or a brand name") String query,
             @McpToolParam(required = false, description = "Max number of results to return. Defaults to 10.")
-            Integer limit) throws IOException, InterruptedException {
-        try {
-            List<FoodEntity> results = foodsService.search(query);
-            int cap = limit != null ? limit : 10;
-            return results.stream().limit(cap).map(foodMapper::mapTo).toList();
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            throw ex;
-        }
+            Integer limit) {
+        List<FoodEntity> results = foodsService.search(query);
+        int cap = limit != null ? limit : 10;
+        return results.stream().limit(cap).map(foodMapper::mapTo).toList();
     }
 
     @McpTool(name = "createCustomFood",

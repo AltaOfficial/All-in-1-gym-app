@@ -1,34 +1,31 @@
 package com.strive.app.services.impl;
 
-import tools.jackson.databind.ObjectMapper;
-import com.strive.app.domain.dto.UsdaFoodNutrientDetails;
-import com.strive.app.domain.dto.UsdaResponseDto;
-import com.strive.app.domain.dto.UsdaSearchRequestDto;
+import com.strive.app.domain.entities.CatalogFoodEntity;
 import com.strive.app.domain.entities.FoodEntity;
+import com.strive.app.repositories.CatalogFoodRepository;
 import com.strive.app.repositories.FoodRepository;
+import com.strive.app.search.Barcodes;
 import com.strive.app.services.FoodsService;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
+import org.hibernate.search.mapper.orm.Search;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
-import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class FoodsServiceImpl implements FoodsService {
 
-    private final ObjectMapper objectMapper;
-    private final FoodRepository foodRepository;
-    @Value("${USDA_FOODDATA_API_KEY}")
-    private String usdaFoodDataApiKey;
+    private static final int MAX_RESULTS = 25;
 
+    private final FoodRepository foodRepository;
+    private final CatalogFoodRepository catalogFoodRepository;
+    private final EntityManager entityManager;
 
     @Override
     public List<FoodEntity> findAllByUserCreatedBy_Id(UUID userId) {
@@ -91,52 +88,54 @@ public class FoodsServiceImpl implements FoodsService {
     }
 
     @Override
-    public List<FoodEntity> search(String query) throws IOException, InterruptedException {
-        HttpClient client = HttpClient.newHttpClient();
-        String requestBodyJson = objectMapper.writeValueAsString(UsdaSearchRequestDto.builder().query(query).build()); // converts to json string
-        HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create("https://api.nal.usda.gov/fdc/v1/foods/search?api_key=" + usdaFoodDataApiKey))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(requestBodyJson))
-                .build();
-
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        UsdaResponseDto usdaResponseDto = objectMapper.readValue(response.body(), UsdaResponseDto.class);
-        List<FoodEntity> foods = usdaResponseDto.getFoods().stream().map(food -> {
-            List<UsdaFoodNutrientDetails> nutrientsList = food.getFoodNutrients();
-
-            return FoodEntity.builder()
-                .foodName(food.getDescription())
-                .foodBrandName(food.getBrandName())
-                .foodBrandOwner(food.getBrandOwner())
-                .calories(findNutrientValue(nutrientsList, "Energy"))
-                .protein(findNutrientValue(nutrientsList, "protein"))
-                .carbohydrates(findNutrientValue(nutrientsList, "carbohydrate"))
-                .fat(findNutrientValue(nutrientsList, "fat"))
-                .fiber(findNutrientValue(nutrientsList, "fiber"))
-                .sugar(findNutrientValue(nutrientsList, "sugar"))
-                .saturatedFat(findNutrientValue(nutrientsList, "saturated"))
-                .polyunsaturatedFat(findNutrientValue(nutrientsList, "polyunsaturated"))
-                .monounsaturatedFat(findNutrientValue(nutrientsList, "monounsaturated"))
-                .transFat(findNutrientValue(nutrientsList, "trans"))
-                .cholesterol(findNutrientValue(nutrientsList, "cholesterol"))
-                .sodium(findNutrientValue(nutrientsList, "sodium"))
-                .potassium(findNutrientValue(nutrientsList, "potassium"))
-                .servingSize(food.getServingSize())
-                .servingUnit(food.getServingSizeUnit())
-                .householdServingText(food.getHouseholdServingFullText())
-                .build();
-        }).toList();
-        System.out.println(foods);
-        return foods;
+    @Transactional(readOnly = true)
+    public List<FoodEntity> search(String query) {
+        return Search.session(entityManager).search(CatalogFoodEntity.class)
+                .where(f -> f.match()
+                        .field("name").boost(3f)
+                        .fields("brandName", "brandOwner")
+                        .matching(query)
+                        .fuzzy(1, 2)) // one typo per word, after the first two letters
+                .fetchHits(MAX_RESULTS)
+                .stream().map(this::toFoodEntity).toList();
     }
 
-    private Double findNutrientValue(List<UsdaFoodNutrientDetails> nutrients, String nameContains){
-        // dividing by 100 since we need how many nutrients are in 1 gram
-        return nutrients.stream()
-                .filter(n -> n.getNutrientName().toLowerCase().contains(nameContains.toLowerCase()))
-                .map((usdaFoodNutrientDetails -> usdaFoodNutrientDetails.getValue()/100))
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<FoodEntity> findByBarcode(String barcode) {
+        return Barcodes.candidates(barcode).stream()
+                .flatMap(candidate -> catalogFoodRepository.findByBarcodes(candidate).stream())
                 .findFirst()
-                .orElse(null);
+                .map(this::toFoodEntity);
+    }
+
+    // The id stays empty because save() treats a food with an id as an existing user food
+    private FoodEntity toFoodEntity(CatalogFoodEntity food) {
+        return FoodEntity.builder()
+                .foodName(food.getName())
+                .foodBrandName(food.getBrandName())
+                .foodBrandOwner(food.getBrandOwner())
+                .calories(perGram(food.getCalories()))
+                .protein(perGram(food.getProteinG()))
+                .carbohydrates(perGram(food.getCarbohydratesG()))
+                .fat(perGram(food.getFatG()))
+                .fiber(perGram(food.getFiberG()))
+                .sugar(perGram(food.getSugarG()))
+                .saturatedFat(perGram(food.getSaturatedFatG()))
+                .polyunsaturatedFat(perGram(food.getPolyunsaturatedFatG()))
+                .monounsaturatedFat(perGram(food.getMonounsaturatedFatG()))
+                .transFat(perGram(food.getTransFatG()))
+                .cholesterol(perGram(food.getCholesterolMg()))
+                .sodium(perGram(food.getSodiumMg()))
+                .potassium(perGram(food.getPotassiumMg()))
+                .servingSize(food.getServingSize())
+                .servingUnit(food.getBaseUnit())
+                .householdServingText(food.getServingText())
+                .build();
+    }
+
+    // The catalog stores nutrients per 100 g or ml, but the app expects them per 1
+    private Double perGram(Double per100) {
+        return per100 == null ? null : per100 / 100;
     }
 }
